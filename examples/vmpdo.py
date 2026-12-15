@@ -36,14 +36,16 @@ sim = tn.MPDOSimulation(
 )
 ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
 time = np.arange(0, 2e-08, 1e-9)  # only 20 steps to save time
-reduced_rho = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+rho0 = sim.initial_density_matrix(rp.simulation.State.SINGLET, ham)
+reduced_rho = sim.time_evolution(rho0, time, ham)
 time_evol_mpdo = sim.product_probability(rp.simulation.State.SINGLET, reduced_rho)
 
 
 sim = rp.simulation.HilbertSimulation([methyl, methyl])
 ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
 time = np.arange(0, 2e-08, 1e-9)  # only 20 steps to save time
-rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+rho0 = sim.initial_density_matrix(rp.simulation.State.SINGLET, ham)
+rhos = sim.time_evolution(rho0, time, ham)
 time_evol = sim.product_probability(rp.simulation.State.SINGLET, rhos)
 
 import matplotlib.pyplot as plt

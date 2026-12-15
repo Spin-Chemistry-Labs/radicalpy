@@ -22,11 +22,12 @@ def main(Bmax=20, dB=0.5, tmax=10e-6, dt=10e-9):
     kSTD = 1e8
     kr = 7e7
 
+    singlet_state = sim.projection_operator(State.SINGLET)
     triplet_state = sim.projection_operator(State.TRIPLET)
 
     results = mary(
         sim,
-        init_state=State.EQUILIBRIUM,
+        init_state=singlet_state,
         obs_state=triplet_state,
         time=time,
         B=Bs,

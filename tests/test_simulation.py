@@ -101,7 +101,30 @@ class MoleculeTests(unittest.TestCase):
         self.assertAlmostEqual(flavin.effective_hyperfine, 1.3981069)
 
 
-class HilbertTests(unittest.TestCase):
+def evolve_from_state(sim, state, time, H):
+    init_rho = sim.initial_density_matrix(state, H)
+    return sim.time_evolution(init_rho, time, H)
+
+
+class CustomInitialStateTests:
+    """Tests shared by the simulation classes (needs `self.sim`, `self.time`)."""
+
+    def test_equilibrium_initial_state_is_rejected(self):
+        H = self.sim.total_hamiltonian(PARAMS["B"][0], PARAMS["J"], PARAMS["D"])
+        with self.assertRaises(ValueError):
+            self.sim.initial_density_matrix(rp.simulation.State.EQUILIBRIUM, H)
+
+    def test_mary_custom_states_match_enum_states(self):
+        states = [rp.simulation.State.SINGLET, rp.simulation.State.TRIPLET]
+        custom_states = [self.sim.projection_operator(state) for state in states]
+        kwargs = dict(time=self.time, B=PARAMS["B"][:3], D=PARAMS["D"], J=PARAMS["J"])
+        expected = mary(self.sim, *states, **kwargs)
+        actual = mary(self.sim, *custom_states, **kwargs)
+        for key in ["rhos", "time_evolutions", "MARY"]:
+            np.testing.assert_almost_equal(actual[key], expected[key])
+
+
+class HilbertTests(CustomInitialStateTests, unittest.TestCase):
     def setUp(self):
         if MEASURE_TIME:
             self.start_time = time.time()
@@ -112,6 +135,7 @@ class HilbertTests(unittest.TestCase):
         self.t_max = 1.0
         self.time = np.arange(0, self.t_max, self.dt)
         self.skip_states = [
+            rp.simulation.State.EQUILIBRIUM,
             rp.simulation.State.TP_SINGLET,
             rp.simulation.State.TP_TRIPLET,
             rp.simulation.State.TP_TRIPLET_ZERO,
@@ -357,7 +381,7 @@ class HilbertTests(unittest.TestCase):
                     H,
                     "Hilbert",
                 )
-                rhos = self.sim.time_evolution(init_state, self.time, H)
+                rhos = evolve_from_state(self.sim, init_state, self.time, H)
                 pprob = self.sim.product_probability(obs_state, rhos)
                 pprob = pprob[1:]
                 Kexp.adjust_product_probabilities(pprob, self.time[:-1])
@@ -376,6 +400,8 @@ class HilbertTests(unittest.TestCase):
     def test_mary(self):
         k = np.random.uniform()
         for init_state in rp.simulation.State:
+            if init_state == rp.simulation.State.EQUILIBRIUM:
+                continue
             for obs_state in rp.simulation.State:
                 if obs_state == rp.simulation.State.EQUILIBRIUM:
                     continue
@@ -555,7 +581,7 @@ class HilbertTests(unittest.TestCase):
         ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
         assert ham.shape == (2**6, 2**6)
         time = np.arange(0, 2e-08, 1e-9)  # only 20 steps to save time
-        rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+        rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
         time_evol_true = sim.product_probability(rp.simulation.State.SINGLET, rhos)
 
         # Case 1: 1 fused nucleus + 1 nucleus
@@ -593,7 +619,7 @@ class HilbertTests(unittest.TestCase):
             methyl_direct_sum = rp.data.Molecule(name="methyl", nuclei=nuclei)
             sim = rp.simulation.HilbertSimulation([methyl_direct_sum, Z])
             ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
-            rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+            rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
             time_evol_true_list.append(
                 weight * sim.product_probability(rp.simulation.State.SINGLET, rhos)
             )
@@ -610,7 +636,7 @@ class HilbertTests(unittest.TestCase):
         ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
         assert ham.shape == (2**8, 2**8)
         time = np.arange(0, 1e-08, 1e-9)  # only 10 steps to save time
-        rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+        rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
         time_evol_true = sim.product_probability(rp.simulation.State.SINGLET, rhos)
 
         # Case 2: 1 fused nucleus
@@ -641,7 +667,7 @@ class HilbertTests(unittest.TestCase):
             benzene_direct_sum = rp.data.Molecule(name="benzene", nuclei=nuclei)
             sim = rp.simulation.SparseCholeskyHilbertSimulation([benzene_direct_sum, Z])
             ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
-            rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+            rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
             time_evol_true_list.append(
                 weight * sim.product_probability(rp.simulation.State.SINGLET, rhos)
             )
@@ -658,7 +684,7 @@ class HilbertTests(unittest.TestCase):
         ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
         assert ham.shape == (2**2 * 3**3, 2**2 * 3**3), f"{ham.shape=}"
         time = np.arange(0, 1e-08, 1e-9)  # only 10 steps to save time
-        rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+        rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
         time_evol_true = sim.product_probability(rp.simulation.State.SINGLET, rhos)
 
         # Case 3: 1 fused nucleus
@@ -689,7 +715,7 @@ class HilbertTests(unittest.TestCase):
                 [nitrogens_direct_sum, Z]
             )
             ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
-            rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+            rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
             time_evol_true_list.append(
                 weight * sim.product_probability(rp.simulation.State.SINGLET, rhos)
             )
@@ -710,7 +736,7 @@ class HilbertTests(unittest.TestCase):
         ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
         # assert ham.shape == (2**8, 2**8)
         time = np.arange(0, 1e-08, 1e-9)  # only 10 steps to save time
-        rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+        rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
         time_evol_true = sim.product_probability(rp.simulation.State.SINGLET, rhos)
 
         fused_h3_left = FuseNucleus.from_nuclei(h3_left.nuclei)
@@ -728,20 +754,21 @@ class HilbertTests(unittest.TestCase):
                     mol2 = rp.data.Molecule(name="mol2", nuclei=[h2])
                 sim = rp.simulation.SparseCholeskyHilbertSimulation([mol1, mol2])
                 ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
-                rhos = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+                rhos = evolve_from_state(sim, rp.simulation.State.SINGLET, time, ham)
                 time_evol_true_list.append(
                     w1 * w2 * sim.product_probability(rp.simulation.State.SINGLET, rhos)
                 )
         np.testing.assert_almost_equal(sum(time_evol_true_list), time_evol_true)
 
 
-class LiouvilleTests(unittest.TestCase):
+class LiouvilleTests(CustomInitialStateTests, unittest.TestCase):
     def setUp(self):
         self.sim = rp.simulation.LiouvilleSimulation(RADICAL_PAIR, basis=Basis.ZEEMAN)
         self.dt = 0.01
         self.t_max = 1.0
         self.time = np.arange(0, self.t_max, self.dt)
         self.skip_states = [
+            rp.simulation.State.EQUILIBRIUM,
             rp.simulation.State.TP_SINGLET,
             rp.simulation.State.TP_TRIPLET,
             rp.simulation.State.TP_TRIPLET_ZERO,
@@ -860,7 +887,7 @@ class TripletTests(unittest.TestCase):
     def test_time_evolution(self):
         init_state = rp.simulation.State.TRIPLET
         H = self.sim.total_hamiltonian(B0=0, J=0, D=100)
-        rhos = self.sim.time_evolution(init_state, self.time, H)
+        rhos = evolve_from_state(self.sim, init_state, self.time, H)
         obs = rp.simulation.State.SINGLET
         k = 0
         prod_prob = self.sim.product_probability(obs, rhos)

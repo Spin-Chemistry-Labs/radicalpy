@@ -952,10 +952,11 @@ def magnetic_field_loop(
     H_zee = sim.convert(sim.zeeman_hamiltonian(1.0, B_axis, theta, phi))
     shape = sim._get_rho_shape(H_zee.shape[0])
     rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
+    init_rho = sim.initial_density_matrix(init_state, H_base)
     for i, B0 in enumerate(tqdm(B)):
         H = H_base + B0 * H_zee
         H_sparse = sp.sparse.csc_matrix(H)
-        rhos[i] = sim.time_evolution(init_state, time, H_sparse)
+        rhos[i] = sim.time_evolution(init_rho, time, H_sparse)
     return rhos
 
 
@@ -1047,6 +1048,7 @@ def magnetic_field_loop_semiclassical(
     HHs = sim.semiclassical_HHs(num_samples)
     shape = sim._get_rho_shape(H_zee.shape[0] ** 2)
     average_rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
+    init_rho = sim.initial_density_matrix(init_state, H_base)
 
     for i, B0 in enumerate(tqdm(B)):
         loop_rhos = np.zeros([len(HHs), len(time), *shape], dtype=complex)
@@ -1057,7 +1059,7 @@ def magnetic_field_loop_semiclassical(
 
             sim.apply_liouville_hamiltonian_modifiers(L, kinetics + relaxations)
             L_sparse = sp.sparse.csc_matrix(L)
-            rhos = sim.time_evolution(init_state, time, L_sparse)
+            rhos = sim.time_evolution(init_rho, time, L_sparse)
             loop_rhos[k] = rhos
         average_rhos[i] = loop_rhos.mean(axis=0)
 
@@ -1075,7 +1077,7 @@ def mary_lfe_hfe(
     """Calculate MARY, LFE, HFE."""
     MARY = np.sum(product_probability_seq, axis=1) * dt * k
     idx = int(len(MARY) / 2) if B[0] != 0 else 0
-    minmax = min if obs_state == State.SINGLET else max
+    minmax = min if obs_state is State.SINGLET else max
     HFE = (MARY[-1] - MARY[idx]) / (MARY[idx] + c) * 100
     LFE = (minmax(MARY) - MARY[idx]) / (MARY[idx] + c) * 100
     MARY = (MARY - MARY[idx]) / (MARY[idx] + c) * 100
