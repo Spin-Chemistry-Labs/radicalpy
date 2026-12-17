@@ -36,7 +36,7 @@ Key features:
     - Spin operators for arbitrary particles and bases.
     - Zeeman (1D/3D), hyperfine (isotropic/tensor), exchange (J), dipolar (1D/3D),
     and ZFS Hamiltonians.
-    - Initial states: projection-based (S, T, etc.) and thermal equilibrium.
+    - Initial states: projection-based (S, T, etc.) or custom density matrices.
     - Time evolution: Hilbert (ρ → U ρ U†) and Liouville (ρ → e^{Lt} ρ).
     - Observables: projection operators and product probabilities/yields.
     - Shape conventions:
@@ -98,6 +98,32 @@ class State(enum.Enum):
     TP_TRIPLET_MINUS = "TP_T-"
     TP_TRIPLET_PLUS = "TP_T+"
     TP_TRIPLET_ZERO = "TP_T0"
+
+
+def raise_if_equilibrium(state) -> None:
+    """Reject `State.EQUILIBRIUM` as an initial state."""
+    if state is State.EQUILIBRIUM:
+        raise ValueError("EQUILIBRIUM is not supported as an initial state")
+
+
+def is_sparse_diagonal(A: sp.sparse.sparray, atol: float = 1e-12) -> bool:
+    """Return True iff the sparse matrix `A` is (square and) diagonal.
+
+    Works for any SciPy sparse type without densifying.
+    """
+    m, n = A.shape
+    if m != n:
+        return False
+    C = A.tocoo()
+    C.sum_duplicates()
+    C.data[np.abs(C.data) < atol] = 0.0
+    C.eliminate_zeros()
+    return bool(np.all(C.row == C.col))
+
+
+def is_dense_diagonal(A: np.ndarray) -> bool:
+    """Return True iff the dense matrix `A` is diagonal."""
+    return bool(np.all(A == np.diag(np.diag(A))))
 
 
 class Basis(enum.Enum):
@@ -376,6 +402,8 @@ class HilbertSimulation:
                 Projection operator corresponding to the `State`
                 `state`.
         """
+        if not isinstance(state, State):
+            return state
         # Spin operators
         SAx, SAy, SAz = [self.spin_operator(0, ax) for ax in "xyz"]
         SBx, SBy, SBz = [self.spin_operator(1, ax) for ax in "xyz"]
@@ -1245,7 +1273,7 @@ class HilbertSimulation:
         return self.bloch_redfield_solver(L_e, eigvecs, rho0, time, obs=obs, **kwargs)
 
     def time_evolution(
-        self, init_state: State, time: np.ndarray, H: np.ndarray
+        self, init_rho: np.ndarray, time: np.ndarray, H: np.ndarray
     ) -> np.ndarray:
         """Evolve the system through time.
 
@@ -1257,8 +1285,7 @@ class HilbertSimulation:
 
         Args:
 
-            init_state (State): Initial `State` of the density matrix
-                (see `projection_operator`).
+            init_rho (np.ndarray): Initial density matrix.
 
             time (np.ndarray): An sequence of (uniform) time points,
                 usually created using `np.arange` or `np.linspace`.
@@ -1280,22 +1307,23 @@ class HilbertSimulation:
             >>> time = np.arange(0, 2e-6, 5e-9)
             >>> time.shape
             (400,)
-            >>> rhos = sim.time_evolution(State.SINGLET, time, H)
+            >>> rho0 = sim.initial_density_matrix(State.SINGLET)
+            >>> rhos = sim.time_evolution(rho0, time, H)
             >>> rhos.shape
             (400, 12, 12)
         """
         dt = time[1] - time[0]
         propagator = self.unitary_propagator(H, dt)
-        rho0 = self.initial_density_matrix(init_state, H)
-        rhos = np.zeros([len(time), *rho0.shape], dtype=complex)
-        rhos[0] = rho0
+
+        rhos = np.zeros([len(time), *init_rho.shape], dtype=complex)
+        rhos[0] = init_rho
         for t in range(1, len(time)):
             rhos[t] = self.propagate(propagator, rhos[t - 1])
         return rhos
 
     def product_probability(self, obs: State, rhos: np.ndarray) -> np.ndarray:
         """Calculate the probability of the observable from the densities."""
-        if obs == State.EQUILIBRIUM:
+        if obs is State.EQUILIBRIUM:
             raise ValueError("Observable state should not be EQUILIBRIUM")
         Q = self.observable_projection_operator(obs)
         if isinstance(rhos, list):
@@ -1373,39 +1401,38 @@ class HilbertSimulation:
         """
         return Q
 
-    def initial_density_matrix(self, state: State, H: np.ndarray) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
         """Construct the initial density matrix for time evolution.
 
         Builds a properly normalised density operator in Hilbert space
         corresponding to the chosen initial `state`.
 
-        - For most states (e.g. singlet, triplet), this is simply the
-          normalised projection operator.
-
-        - For the special case `State.EQUILIBRIUM`, the density is
-          taken as the thermal equilibrium state, approximated via
-          :math:`\\rho_0 \\propto e^{-i H \\beta}` where :math:`\\beta
-          = \\hbar / (k_B T)` is provided via `projection_operator`.
+        This is the projection operator of `state` normalised by its
+        trace.  A custom initial state can be passed as a matrix
+        instead of a `State`.
 
         Args:
 
-            state (State): Target spin state (e.g., `SINGLET`, `TRIPLET`,
-                `EQUILIBRIUM`).
-
-            H (np.ndarray): Spin Hamiltonian in Hilbert space.
+            state (State | np.ndarray): Target spin state (e.g., `SINGLET`, `TRIPLET`)
+                or a custom matrix.  `EQUILIBRIUM` is not supported.
 
         Returns:
             np.ndarray: Normalised density matrix in Hilbert space.
 
         """
+        # Removed EQUILIBRIUM support, kept for future reference.  It
+        # needs the Hilbert space spin Hamiltonian `H` as an argument.
+        # The thermal equilibrium state was approximated via
+        # rho_0 ∝ exp(-i H beta), where beta = hbar / (k_B T) is
+        # provided by `projection_operator(State.EQUILIBRIUM)`:
+        #
+        # Pi = self.projection_operator(state)
+        # if state is State.EQUILIBRIUM:
+        #     rho0eq = sp.sparse.linalg.expm(-1j * sp.sparse.csc_matrix(H) * Pi).toarray()
+        #     rho0 = rho0eq / rho0eq.trace()
+        raise_if_equilibrium(state)
         Pi = self.projection_operator(state)
-
-        if state == State.EQUILIBRIUM:
-            rho0eq = sp.sparse.linalg.expm(-1j * sp.sparse.csc_matrix(H) * Pi).toarray()
-            rho0 = rho0eq / rho0eq.trace()
-        else:
-            rho0 = Pi / Pi.trace()
-        return rho0
+        return Pi / Pi.trace()
 
     @staticmethod
     def unitary_propagator(H: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
@@ -1569,26 +1596,28 @@ class LiouvilleSimulation(HilbertSimulation):
         Q = self.liouville_projection_operator(state)
         return Q.T
 
-    def initial_density_matrix(self, state: State, H: np.ndarray) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
         """Create an initial density matrix for time evolution of the spin
         Hamiltonian density matrix.
 
         Arguments:
-            state (State): a string = spin state projection operator
-            spins: an integer = sum of the number of electrons and nuclei
-            H: a matrix = spin Hamiltonian in Hilbert space
+            state (State | np.ndarray): Target spin state or a custom matrix.
 
         Returns:
             A matrix in Liouville space
         """
+        # Removed EQUILIBRIUM support, kept for future reference (see
+        # also `HilbertSimulation.initial_density_matrix`).  It needs
+        # the Hilbert space spin Hamiltonian `H` as an argument:
+        #
+        # Pi = self.liouville_projection_operator(state)
+        # if state is State.EQUILIBRIUM:
+        #     rho0eq = sp.sparse.linalg.expm(-1j * H * Pi)
+        #     rho0 = rho0eq / np.trace(rho0eq)
+        #     rho0 = np.reshape(rho0, (len(H) ** 2, 1))
+        raise_if_equilibrium(state)
         Pi = self.liouville_projection_operator(state)
-        if state == State.EQUILIBRIUM:
-            rho0eq = sp.sparse.linalg.expm(-1j * H * Pi)
-            rho0 = rho0eq / np.trace(rho0eq)
-            rho0 = np.reshape(rho0, (len(H) ** 2, 1))
-        else:
-            rho0 = Pi / np.vdot(Pi, Pi)
-        return rho0
+        return Pi / np.vdot(Pi, Pi)
 
     @staticmethod
     def unitary_propagator(H, dt):
@@ -1855,9 +1884,23 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
         """Return a sparse identity matrix of the requested dimension."""
         return sp.sparse.eye(shape)
 
+    @staticmethod
+    def _initial_cholesky_factor(
+        init_rho: sp.sparse.sparray | np.ndarray,
+    ) -> sp.sparse.sparray | np.ndarray:
+        """Factor `L` of the initial density matrix, with ``rho = L L^H``."""
+        if sp.sparse.issparse(init_rho):
+            if is_sparse_diagonal(init_rho):
+                return sp.sparse.diags_array(np.sqrt(init_rho.diagonal())).tocsc()
+            init_rho = init_rho.toarray()
+        init_rho = np.asarray(init_rho)
+        if is_dense_diagonal(init_rho):
+            return np.diag(np.sqrt(init_rho.diagonal()))
+        return np.linalg.cholesky(init_rho)
+
     def time_evolution(
         self,
-        init_state: State,
+        init_rho: sp.sparse.sparray | np.ndarray,
         time: np.ndarray,
         H: sp.sparse.sparray,
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -1869,8 +1912,8 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
 
         Args:
 
-            init_state (State): Initial `State` of the density matrix
-                (see `projection_operator`).
+            init_rho (np.ndarray): Initial density matrix (see
+                `initial_density_matrix`).
 
             time (np.ndarray): An sequence of (uniform) time points,
                 usually created using `np.arange` or `np.linspace`.
@@ -1893,7 +1936,8 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
             >>> time = np.arange(0, 2e-6, 5e-9)
             >>> time.shape
             (400,)
-            >>> rhos = sim.time_evolution(State.SINGLET, time, H)
+            >>> rho0 = sim.initial_density_matrix(State.SINGLET)
+            >>> rhos = sim.time_evolution(rho0, time, H)
             >>> len(rhos)
             400
             >>> rhos[0][0].shape
@@ -1903,32 +1947,8 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
         """
         dt = time[1] - time[0]
         propagator = self.unitary_propagator(H, dt)
-        rho0 = self.initial_density_matrix(init_state, H)
         rhos = [None for _ in range(len(time))]
-
-        def is_sparse_diagonal(A, atol=1e-12) -> bool:
-            """Return True iff A is a (square) diagonal matrix.
-            Works for any SciPy sparse type without densifying."""
-            m, n = A.shape
-            if m != n:
-                return False
-            C = A.tocoo()  # just reindexes the nnz, still sparse
-            C.sum_duplicates()  # combine duplicate entries
-            C.data[np.abs(C.data) < atol] = 0.0
-            C.eliminate_zeros()  # drop explicit zeros if any
-            # all nonzeros must lie on the main diagonal
-            return np.all(C.row == C.col)
-
-        if sp.sparse.issparse(rho0) and is_sparse_diagonal(rho0):
-            # rho0 is diagonal
-            L = sp.sparse.diags_array(np.sqrt(rho0.diagonal()))
-            L = L.tocsc()
-        elif isinstance(rho0, np.ndarray) and np.all(np.diag(rho0) == rho0):
-            L = np.diag(np.sqrt(rho0.diagonal()))
-            L = L.tocsc()
-        else:
-            rho0 = np.array(rho0)
-            L = np.linalg.cholesky(rho0)
+        L = self._initial_cholesky_factor(init_rho)
         rhos[0] = (L, L.conj().T)
         for t in range(1, len(time)):
             rhos[t] = self.propagate(propagator, rhos[t - 1])
@@ -1986,7 +2006,7 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
         ],
     ) -> np.ndarray:
         """Calculate the probability of the observable from the densities."""
-        if obs == State.EQUILIBRIUM:
+        if obs is State.EQUILIBRIUM:
             raise ValueError("Observable state should not be EQUILIBRIUM")
         Q = self.observable_projection_operator(obs)
         assert isinstance(rhos, list)

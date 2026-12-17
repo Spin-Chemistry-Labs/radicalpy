@@ -73,7 +73,8 @@ def each_block_dynamics(w1, h1, w2, h2, B0, J, D, time):
     sim = rp.simulation.SparseCholeskyHilbertSimulation([mol1, mol2])
     ham = sim.total_hamiltonian(B0=B0, J=J, D=D)
     # print(f"{ham.size=} {ham.data.nbytes / 1e6:.2f} MB")
-    rhos_c = sim.time_evolution(rp.simulation.State.SINGLET, time, ham)
+    rho0 = sim.initial_density_matrix(rp.simulation.State.SINGLET)
+    rhos_c = sim.time_evolution(rho0, time, ham)
     # print(f"{sum([X.data.nbytes * 2 for (X, Xt) in rhos_c]) / 1e6:.2f} MB")
     singlet_probability_block = (
         w1 * w2 * sim.product_probability(rp.simulation.State.SINGLET, rhos_c)

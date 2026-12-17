@@ -181,7 +181,8 @@ def anisotropy_loop(
     for (i, th), (j, ph) in tqdm(list(iters)):
         H_zee = sim.zeeman_hamiltonian(B0, theta=th, phi=ph)
         H = H_base + sim.convert(H_zee)
-        rho = sim.time_evolution(init_state, time, H)
+        init_rho = sim.initial_density_matrix(init_state)
+        rho = sim.time_evolution(init_rho, time, H)
         product_probabilities[i, j] = sim.product_probability(obs_state, rho)
     return product_probabilities
 
@@ -951,10 +952,11 @@ def magnetic_field_loop(
     H_zee = sim.convert(sim.zeeman_hamiltonian(1.0, B_axis, theta, phi))
     shape = sim._get_rho_shape(H_zee.shape[0])
     rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
+    init_rho = sim.initial_density_matrix(init_state)
     for i, B0 in enumerate(tqdm(B)):
         H = H_base + B0 * H_zee
         H_sparse = sp.sparse.csc_matrix(H)
-        rhos[i] = sim.time_evolution(init_state, time, H_sparse)
+        rhos[i] = sim.time_evolution(init_rho, time, H_sparse)
     return rhos
 
 
@@ -1046,6 +1048,7 @@ def magnetic_field_loop_semiclassical(
     HHs = sim.semiclassical_HHs(num_samples)
     shape = sim._get_rho_shape(H_zee.shape[0] ** 2)
     average_rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
+    init_rho = sim.initial_density_matrix(init_state)
 
     for i, B0 in enumerate(tqdm(B)):
         loop_rhos = np.zeros([len(HHs), len(time), *shape], dtype=complex)
@@ -1056,7 +1059,7 @@ def magnetic_field_loop_semiclassical(
 
             sim.apply_liouville_hamiltonian_modifiers(L, kinetics + relaxations)
             L_sparse = sp.sparse.csc_matrix(L)
-            rhos = sim.time_evolution(init_state, time, L_sparse)
+            rhos = sim.time_evolution(init_rho, time, L_sparse)
             loop_rhos[k] = rhos
         average_rhos[i] = loop_rhos.mean(axis=0)
 
@@ -1074,7 +1077,7 @@ def mary_lfe_hfe(
     """Calculate MARY, LFE, HFE."""
     MARY = np.sum(product_probability_seq, axis=1) * dt * k
     idx = int(len(MARY) / 2) if B[0] != 0 else 0
-    minmax = min if obs_state == State.SINGLET else max
+    minmax = min if obs_state is State.SINGLET else max
     HFE = (MARY[-1] - MARY[idx]) / (MARY[idx] + c) * 100
     LFE = (minmax(MARY) - MARY[idx]) / (MARY[idx] + c) * 100
     MARY = (MARY - MARY[idx]) / (MARY[idx] + c) * 100
@@ -1139,7 +1142,6 @@ def mary(
         - HFE: high field effect (%)
     """
     H = sim.total_hamiltonian(B0=0, D=D, J=J, hfc_anisotropy=hfc_anisotropy)
-
     sim.apply_liouville_hamiltonian_modifiers(H, kinetics + relaxations)
     rhos = magnetic_field_loop(
         sim, init_state, time, H, B, B_axis="z", theta=theta, phi=phi
@@ -1752,7 +1754,7 @@ def kine_quantum_mary(
     dt = ts[1] - ts[0]
     total_yield = np.zeros((len(ts), len(init_state), len(Bs)), dtype=complex)
     kinetic_matrix = np.zeros((len(kinetics), len(kinetics)), dtype=complex)
-    loop_rho = np.zeros((len(ts), len(init_state)), dtype=complex)
+    ### loop_rho = np.zeros((len(ts), len(init_state)), dtype=complex)
     HHs = sim.semiclassical_HHs(num_samples)
     HJ = sim.exchange_hamiltonian(J)
     HD = sim.dipolar_hamiltonian(D)
@@ -1769,12 +1771,13 @@ def kine_quantum_mary(
                 radical_pair[0] : radical_pair[1], radical_pair[0] : radical_pair[1]
             ] = L
             kinetic = kinetics + kinetic_matrix
-            rho0 = init_state
-            propagator = sp.sparse.linalg.expm(kinetic * dt)
-
-            for k in range(0, len(ts)):
-                loop_rho[k, :] = rho0
-                rho0 = propagator @ rho0
+            loop_rho = sim.time_evolution(init_state, ts, kinetic)
+            print("FOO BAR")
+            ### rho0 = init_state
+            ### propagator = sp.sparse.linalg.expm(kinetic * dt)
+            ### for k in range(0, len(ts)):
+            ###     loop_rho[k, :] = rho0
+            ###     rho0 = propagator @ rho0
 
             loop_yield = loop_yield + loop_rho
         total_yield[:, :, i] = loop_yield / num_samples

@@ -59,7 +59,7 @@ Example:
 
         # Run simulation
         partial_trace = sim.time_evolution(
-            init_state=State.SINGLET,
+            init_rho=sim.initial_density_matrix(State.SINGLET),
             time=np.linspace(0, 1e-6, 1000),
             H=H
         )
@@ -166,6 +166,30 @@ def _get_vecB(
     return B
 
 
+# Populations of the electron pair in the ST basis: (T+, T0, S, T-)
+ELECTRON_PAIR_POPULATIONS = {
+    State.SINGLET: (0, 0, 1, 0),
+    State.TRIPLET_PLUS: (1, 0, 0, 0),
+    State.TRIPLET_ZERO: (0, 1, 0, 0),
+    State.TRIPLET_MINUS: (0, 0, 0, 1),
+    State.TRIPLET_PLUS_MINUS: (1, 0, 0, 1),
+    State.TRIPLET: (1, 1, 0, 1),
+}
+
+
+def _pure_state_vector(rho: np.ndarray) -> np.ndarray:
+    """State vector ``psi`` of a pure density matrix ``rho = |psi><psi|``."""
+    eigenvalues, eigenvectors = np.linalg.eigh(rho)
+    if not np.isclose(eigenvalues[-1], np.trace(rho).real):
+        raise NotImplementedError(
+            "Only pure initial electron-pair states are supported."
+        )
+    psi = eigenvectors[:, -1]
+    pivot = psi[np.argmax(np.abs(psi))]
+    # Fix the arbitrary global phase returned by the eigensolver.
+    return psi * (np.conj(pivot) / np.abs(pivot))
+
+
 class BaseMPSSimulation(HilbertSimulation, ABC):
     """Abstract base class for matrix product state simulations.
 
@@ -206,6 +230,8 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
         - Only ST basis is supported (Zeeman basis not available)
         - Each term of the Hamiltonian returns SumOfProducts objects instead of numpy arrays
         - The total Hamiltonian returns a MPO (list of numpy arrays) instead of a single numpy array
+        - The initial density matrix is the 4x4 density matrix of the electron pair
+          in the ST basis (T+, T0, S, T-); the nuclear spins start maximally mixed
         - Time evolution returns diagonal elements of reduced density matrix (shape: nsteps, 4) or
           full reduced density matrices (shape: nsteps, 4, 4) instead of full density matrices (shape: nsteps, dim, dim)
         - Requires external dependencies (PyTDSCF, PyMPO) for tensor operations
@@ -552,13 +578,13 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
 
     @abstractmethod
     def time_evolution(
-        self, init_state: State, time: np.ndarray, H: list[np.ndarray]
+        self, init_rho: np.ndarray, time: np.ndarray, H: list[np.ndarray]
     ) -> np.ndarray:
         pass
 
     def product_probability(self, obs: State, rhos: np.ndarray) -> np.ndarray:
         """Calculate the probability of the observable from the densities."""
-        if obs == State.EQUILIBRIUM:
+        if obs is State.EQUILIBRIUM:
             raise ValueError("Observable state should not be EQUILIBRIUM")
         Q = self.observable_projection_operator(obs)
         if rhos.ndim == 2:
@@ -592,13 +618,26 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
             "apply_liouville_hamiltonian_modifiers is not used for BaseMPSSimulation."
         )
 
-    def initial_density_matrix(self, state: State, H: np.ndarray) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
+        """Initial density matrix of the electron pair.
+
+        Args:
+
+            state (State | np.ndarray): Target spin state, or a custom 4x4 matrix
+                in the ST basis (T+, T0, S, T-).
+
+        Returns:
+            np.ndarray: Normalised 4x4 density matrix of the electron
+                pair in the ST basis.  The nuclear spins are not part
+                of it (they start maximally mixed).
         """
-        Initial density matrix is not used for BaseMPSSimulation.
-        """
-        raise NotImplementedError(
-            "initial_density_matrix is not used for BaseMPSSimulation."
-        )
+        if not isinstance(state, State):
+            rho = np.asarray(state)
+        elif state in ELECTRON_PAIR_POPULATIONS:
+            rho = np.diag(ELECTRON_PAIR_POPULATIONS[state])
+        else:
+            raise NotImplementedError(f"Invalid state: {state}")
+        return rho / rho.trace()
 
     @staticmethod
     def unitary_propagator(H: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
@@ -710,7 +749,7 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
 
 
 # To pickle function, define here
-def _spin_coherent_state(pair, basis, nsite, ele_site, nuclei):
+def _spin_coherent_state(pair, basis, nsite, ele_site, nuclei, electron_state):
     """Generate spin coherent state for nuclear spins.
 
     This function creates a spin coherent state for nuclear spins based on
@@ -727,13 +766,15 @@ def _spin_coherent_state(pair, basis, nsite, ele_site, nuclei):
             for each nuclear spin. Length should be 2 * (nsite - 1).
         basis (list): List of basis objects for each site.
         nsite (int): Total number of sites in the system.
-        ele_site (int): Index of the electronic site (singlet state).
+        ele_site (int): Index of the electronic site.
         nuclei (list): List of nuclear spin objects with Pauli matrices.
+        electron_state (list): State vector of the electron pair in the ST
+            basis (T+, T0, S, T-), e.g. the singlet state [0, 0, 1, 0].
 
     Returns:
         list: Hartree product state coefficients for each site.
             For nuclear sites, contains the spin coherent state coefficients.
-            For the electronic site, contains the singlet state [0, 0, 1, 0].
+            For the electronic site, contains `electron_state`.
 
     Note:
         The function uses the random numbers in 'pair' to generate spherical
@@ -743,7 +784,7 @@ def _spin_coherent_state(pair, basis, nsite, ele_site, nuclei):
     hp = []
     for isite in range(nsite):
         if isite == ele_site:
-            hp.append([0, 0, 1, 0])  # Singlet
+            hp.append(list(electron_state))
         else:
             mult = basis[isite].nstate
             I = (mult - 1) / 2
@@ -783,6 +824,7 @@ def _process_pair(
     integrator,
     nsite,
     nuclei,
+    electron_state,
     jobname,
 ):
     operators = {"hamiltonian": H}
@@ -790,7 +832,7 @@ def _process_pair(
     model = Model(basinfo=basinfo, operators=operators)
     model.m_aux_max = bond_dimension
     # Get initial Hartree product (rank-1) state
-    hp = _spin_coherent_state(pair, basis, nsite, ele_site, nuclei)
+    hp = _spin_coherent_state(pair, basis, nsite, ele_site, nuclei, electron_state)
     model.init_HartreeProduct = [hp]
     simulator = Simulator(jobname=jobname, model=model, backend=backend, verbose=0)
     # Save diagonal element of reduced density matrix every 1 steps
@@ -884,7 +926,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
     Note:
         **Important differences from standard simulations:**
 
-        - Only State.SINGLET initial state is supported (other states raise NotImplementedError)
+        - Only pure initial electron-pair states are supported (mixed states raise NotImplementedError)
         - Returns diagonal elements of reduced density matrix instead of full density matrices
         - Uses Monte Carlo sampling with statistical averaging over nsamples trajectories
         - Requires proper thread configuration. Set one of the following environment variables
@@ -907,7 +949,8 @@ class StochasticMPSSimulation(BaseMPSSimulation):
                 max_workers=4
             )
 
-            diagonal_elements = sim.time_evolution(init_state=State.SINGLET, time=time, H=H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
+            diagonal_elements = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 
     def __init__(
@@ -977,7 +1020,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
         return basis
 
     def time_evolution(
-        self, init_state: State, time: np.ndarray, H: list[np.ndarray]
+        self, init_rho: np.ndarray, time: np.ndarray, H: list[np.ndarray]
     ) -> np.ndarray:
         """Evolve the system through time using stochastic matrix product states.
 
@@ -992,8 +1035,9 @@ class StochasticMPSSimulation(BaseMPSSimulation):
         4. Averages over all samples to obtain ensemble properties
 
         Args:
-            init_state (State): Initial state of the system. Only State.SINGLET
-                is currently supported for stochastic simulations.
+            init_rho (np.ndarray): Initial 4x4 density matrix of the electron
+                pair (see `initial_density_matrix`). Only pure states are
+                currently supported for stochastic simulations.
             time (np.ndarray): Array of time points for the evolution, typically
                 created using np.linspace or np.arange. Must be uniformly spaced.
             H (list[np.ndarray]): Hamiltonian as a matrix product operator.
@@ -1004,14 +1048,14 @@ class StochasticMPSSimulation(BaseMPSSimulation):
                 shape (nsteps, 4) representing [T+, T0, S, T-] populations.
 
         Raises:
-            NotImplementedError: If init_state is not State.SINGLET.
+            NotImplementedError: If init_rho is not a pure state.
 
         Note:
             **Critical differences from standard time evolution:**
 
             - Returns diagonal elements of reduced density matrix (shape: nsteps, 4)
               instead of full density matrices (shape: nsteps, dim, dim)
-            - Only State.SINGLET initial state is supported
+            - Only pure initial electron-pair states are supported
             - Uses stochastic sampling over nuclear spin coherent states
             - Requires statistical averaging over multiple Monte Carlo samples
             - Uses parallel processing with multiprocessing for efficiency
@@ -1027,7 +1071,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
 
                 # Run simulation
                 result = sim.time_evolution(
-                    init_state=State.SINGLET,
+                    init_rho=sim.initial_density_matrix(State.SINGLET),
                     time=time,
                     H=hamiltonian
                 )
@@ -1036,10 +1080,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
                 # result[:, 2] contains singlet population
         """
         nsteps, dt = _get_nsteps_dt(time)
-        if init_state != State.SINGLET:
-            raise NotImplementedError(
-                "Only singlet state is supported for StochasticMPSSimulation."
-            )
+        electron_state = _pure_state_vector(init_rho).tolist()
         basis = self._get_basis()
         op_dict = {
             tuple([(isite, isite) for isite in range(self.nsite)]): TensorOperator(
@@ -1080,6 +1121,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
                             integrator=self.integrator,
                             nsite=self.nsite,
                             nuclei=self.nuclei,
+                            electron_state=electron_state,
                             jobname=f"{self.jobname}_{i}",
                         )
                         active_futures.append((future, i))
@@ -1159,7 +1201,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
 
         - Uses purification approach with auxiliary degrees of freedom (approximately
           twice the computational resources compared to pure state simulations)
-        - Only State.SINGLET initial state is supported (other states raise NotImplementedError)
+        - Only pure initial electron-pair states are supported (mixed states raise NotImplementedError)
         - Returns diagonal elements of reduced density matrix instead of full density matrices
         - Requires proper site ordering for auxiliary degrees of freedom
         - Uses Hilbert space formulation with doubled physical space
@@ -1175,7 +1217,8 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
                 backend="jax"  # For GPU acceleration
             )
 
-            result = sim.time_evolution(init_state=State.SINGLET, time=time, H=H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
+            result = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 
     def __init__(
@@ -1262,7 +1305,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
                 basis.append(Exciton(nstate=nuc.multiplicity))
         return basis
 
-    def _purified_state(self) -> list[np.ndarray]:
+    def _purified_state(self, electron_state: np.ndarray) -> list[np.ndarray]:
         hp = []
         for nuc in self.molecules[0].nuclei:
             mult = nuc.multiplicity
@@ -1273,10 +1316,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
             core_phys /= np.sqrt(mult)
             hp.append(core_anci)
             hp.append(core_phys)
-        # electron site = singlet
-        core_phys = np.zeros((1, 4, 1))
-        core_phys[0, 2, 0] = 1.0
-        hp.append(core_phys)
+        hp.append(np.reshape(electron_state, (1, 4, 1)))
         # hp.append(core_anci)
         for nuc in self.molecules[1].nuclei:
             mult = nuc.multiplicity
@@ -1291,14 +1331,14 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
         return hp
 
     def time_evolution(
-        self, init_state: State, time: np.ndarray, H: list[np.ndarray]
+        self, init_rho: np.ndarray, time: np.ndarray, H: list[np.ndarray]
     ) -> np.ndarray:
         """Evolve the system through time.
 
         Args:
 
-            init_state (State): Initial `State` of the density matrix
-                (see `projection_operator`).
+            init_rho (np.ndarray): Initial 4x4 density matrix of the
+                electron pair (see `initial_density_matrix`).
 
             time (np.ndarray): An sequence of (uniform) time points,
                 usually created using `np.arange` or `np.linspace`.
@@ -1310,10 +1350,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
 
         """
         nsteps, dt = _get_nsteps_dt(time)
-        if init_state != State.SINGLET:
-            raise NotImplementedError(
-                "Only singlet state is supported for StochasticMPSSimulation."
-            )
+        electron_state = _pure_state_vector(init_rho)
         basis = self._get_basis()
         # Define where MPO has "legs"
         # key = ((0, 0), (1,), (2, 2), (3,), (4, 4), (5,), (6, 6))
@@ -1338,7 +1375,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
         basinfo = BasInfo([basis], spf_info=None)
         model = Model(basinfo=basinfo, operators=operators, space="Hilbert")
         model.m_aux_max = self.bond_dimension
-        hp = self._purified_state()
+        hp = self._purified_state(electron_state)
         model.init_HartreeProduct = [hp]
         jobname = self.jobname
         simulator = Simulator(
@@ -1478,7 +1515,8 @@ class MPDOSimulation(BaseMPSSimulation):
                 backend="jax"  # For GPU acceleration
             )
 
-            result = sim.time_evolution(init_state=State.SINGLET, time=time, H=H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
+            result = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 
     def __init__(
@@ -1798,25 +1836,11 @@ class MPDOSimulation(BaseMPSSimulation):
             basis.append(Exciton(nstate=nuc.multiplicity**2))
         return basis
 
-    def _initial_state(self, basis, state: State):
+    def _initial_state(self, basis, init_rho: np.ndarray):
         hp = []
         for isite in range(self.nsite):
             if isite == self.ele_site:
-                match state:
-                    case State.SINGLET:
-                        op = np.diag([0, 0, 1, 0])
-                    case State.TRIPLET_PLUS:
-                        op = np.diag([1, 0, 0, 0])
-                    case State.TRIPLET_ZERO:
-                        op = np.diag([0, 1, 0, 0])
-                    case State.TRIPLET_MINUS:
-                        op = np.diag([0, 0, 0, 1])
-                    case State.TRIPLET_PLUS_MINUS:
-                        op = np.diag([1, 0, 0, 1]) / 2
-                    case State.TRIPLET:
-                        op = np.diag([1, 1, 0, 1]) / 3
-                    case _:
-                        raise NotImplementedError(f"Invalid state: {state}")
+                op = np.asarray(init_rho)
             else:
                 # Mixed states !
                 op = np.eye(isqrt(basis[isite].nstate))
@@ -1825,14 +1849,14 @@ class MPDOSimulation(BaseMPSSimulation):
         return hp
 
     def time_evolution(
-        self, init_state: State, time: np.ndarray, H: list[np.ndarray]
+        self, init_rho: np.ndarray, time: np.ndarray, H: list[np.ndarray]
     ) -> np.ndarray:
         """Evolve the system through time.
 
         Args:
 
-            init_state (State): Initial `State` of the density matrix
-                (see `projection_operator`).
+            init_rho (np.ndarray): Initial 4x4 density matrix of the
+                electron pair (see `initial_density_matrix`).
 
             time (np.ndarray): An sequence of (uniform) time points,
                 usually created using `np.arange` or `np.linspace`.
@@ -1858,7 +1882,7 @@ class MPDOSimulation(BaseMPSSimulation):
         # space is "Liouville" rather than "Hilbert"
         model = Model(basinfo=basinfo, operators=operators, space="Liouville")
         model.m_aux_max = self.bond_dimension
-        hp = self._initial_state(basis, init_state)
+        hp = self._initial_state(basis, init_rho)
         model.init_HartreeProduct = [hp]
         jobname = self.jobname
         simulator = Simulator(
