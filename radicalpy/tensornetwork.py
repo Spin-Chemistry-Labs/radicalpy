@@ -618,12 +618,12 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
             "apply_liouville_hamiltonian_modifiers is not used for BaseMPSSimulation."
         )
 
-    def initial_density_matrix(self, state: State) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
         """Initial density matrix of the electron pair.
 
         Args:
 
-            state (State): Target spin state, or a custom 4x4 matrix
+            state (State | np.ndarray): Target spin state, or a custom 4x4 matrix
                 in the ST basis (T+, T0, S, T-).
 
         Returns:

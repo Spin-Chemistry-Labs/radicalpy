@@ -1401,7 +1401,7 @@ class HilbertSimulation:
         """
         return Q
 
-    def initial_density_matrix(self, state: State) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
         """Construct the initial density matrix for time evolution.
 
         Builds a properly normalised density operator in Hilbert space
@@ -1413,7 +1413,7 @@ class HilbertSimulation:
 
         Args:
 
-            state (State): Target spin state (e.g., `SINGLET`, `TRIPLET`)
+            state (State | np.ndarray): Target spin state (e.g., `SINGLET`, `TRIPLET`)
                 or a custom matrix.  `EQUILIBRIUM` is not supported.
 
         Returns:
@@ -1586,12 +1586,12 @@ class LiouvilleSimulation(HilbertSimulation):
         Q = self.liouville_projection_operator(state)
         return Q.T
 
-    def initial_density_matrix(self, state: State) -> np.ndarray:
+    def initial_density_matrix(self, state: State | np.ndarray) -> np.ndarray:
         """Create an initial density matrix for time evolution of the spin
         Hamiltonian density matrix.
 
         Arguments:
-            state (State): a string = spin state projection operator
+            state (State | np.ndarray): Target spin state or a custom matrix.
 
         Returns:
             A matrix in Liouville space
