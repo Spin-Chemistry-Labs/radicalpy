@@ -1420,6 +1420,16 @@ class HilbertSimulation:
             np.ndarray: Normalised density matrix in Hilbert space.
 
         """
+        # Removed EQUILIBRIUM support, kept for future reference.  It
+        # needs the Hilbert space spin Hamiltonian `H` as an argument.
+        # The thermal equilibrium state was approximated via
+        # rho_0 ∝ exp(-i H beta), where beta = hbar / (k_B T) is
+        # provided by `projection_operator(State.EQUILIBRIUM)`:
+        #
+        # Pi = self.projection_operator(state)
+        # if state is State.EQUILIBRIUM:
+        #     rho0eq = sp.sparse.linalg.expm(-1j * sp.sparse.csc_matrix(H) * Pi).toarray()
+        #     rho0 = rho0eq / rho0eq.trace()
         raise_if_equilibrium(state)
         Pi = self.projection_operator(state)
         return Pi / Pi.trace()
@@ -1596,6 +1606,15 @@ class LiouvilleSimulation(HilbertSimulation):
         Returns:
             A matrix in Liouville space
         """
+        # Removed EQUILIBRIUM support, kept for future reference (see
+        # also `HilbertSimulation.initial_density_matrix`).  It needs
+        # the Hilbert space spin Hamiltonian `H` as an argument:
+        #
+        # Pi = self.liouville_projection_operator(state)
+        # if state is State.EQUILIBRIUM:
+        #     rho0eq = sp.sparse.linalg.expm(-1j * H * Pi)
+        #     rho0 = rho0eq / np.trace(rho0eq)
+        #     rho0 = np.reshape(rho0, (len(H) ** 2, 1))
         raise_if_equilibrium(state)
         Pi = self.liouville_projection_operator(state)
         return Pi / np.vdot(Pi, Pi)
