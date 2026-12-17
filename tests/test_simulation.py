@@ -102,7 +102,7 @@ class MoleculeTests(unittest.TestCase):
 
 
 def evolve_from_state(sim, state, time, H):
-    init_rho = sim.initial_density_matrix(state, H)
+    init_rho = sim.initial_density_matrix(state)
     return sim.time_evolution(init_rho, time, H)
 
 
@@ -110,9 +110,8 @@ class CustomInitialStateTests:
     """Tests shared by the simulation classes (needs `self.sim`, `self.time`)."""
 
     def test_equilibrium_initial_state_is_rejected(self):
-        H = self.sim.total_hamiltonian(PARAMS["B"][0], PARAMS["J"], PARAMS["D"])
         with self.assertRaises(ValueError):
-            self.sim.initial_density_matrix(rp.simulation.State.EQUILIBRIUM, H)
+            self.sim.initial_density_matrix(rp.simulation.State.EQUILIBRIUM)
 
     def test_mary_custom_states_match_enum_states(self):
         states = [rp.simulation.State.SINGLET, rp.simulation.State.TRIPLET]
@@ -346,7 +345,7 @@ class HilbertTests(CustomInitialStateTests, unittest.TestCase):
         for state in rp.simulation.State:
             if state in self.skip_states:
                 continue
-            rho0 = self.sim.initial_density_matrix(state, H)
+            rho0 = self.sim.initial_density_matrix(state)
             rpstate = state2radpy(state)
             rho0_true = radpy.Hilbert_initial(rpstate, len(self.sim.particles), H)
             np.testing.assert_almost_equal(rho0, rho0_true)
@@ -793,7 +792,7 @@ class LiouvilleTests(CustomInitialStateTests, unittest.TestCase):
         for state in rp.simulation.State:
             if state in self.skip_states:
                 continue
-            rho0 = self.sim.initial_density_matrix(state, H)
+            rho0 = self.sim.initial_density_matrix(state)
             rpstate = state2radpy(state)
             rho0_true = radpy.Liouville_initial(rpstate, len(self.sim.particles), H)
             np.testing.assert_almost_equal(rho0, rho0_true)

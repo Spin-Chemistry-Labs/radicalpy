@@ -59,7 +59,7 @@ Example:
 
         # Run simulation
         partial_trace = sim.time_evolution(
-            init_rho=sim.initial_density_matrix(State.SINGLET, H),
+            init_rho=sim.initial_density_matrix(State.SINGLET),
             time=np.linspace(0, 1e-6, 1000),
             H=H
         )
@@ -618,15 +618,13 @@ class BaseMPSSimulation(HilbertSimulation, ABC):
             "apply_liouville_hamiltonian_modifiers is not used for BaseMPSSimulation."
         )
 
-    def initial_density_matrix(self, state: State, H=None) -> np.ndarray:
+    def initial_density_matrix(self, state: State) -> np.ndarray:
         """Initial density matrix of the electron pair.
 
         Args:
 
             state (State): Target spin state, or a custom 4x4 matrix
                 in the ST basis (T+, T0, S, T-).
-
-            H: Not used, kept for compatibility with `HilbertSimulation`.
 
         Returns:
             np.ndarray: Normalised 4x4 density matrix of the electron
@@ -951,7 +949,7 @@ class StochasticMPSSimulation(BaseMPSSimulation):
                 max_workers=4
             )
 
-            rho0 = sim.initial_density_matrix(State.SINGLET, H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
             diagonal_elements = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 
@@ -1219,7 +1217,7 @@ class LocallyPurifiedMPSSimulation(BaseMPSSimulation):
                 backend="jax"  # For GPU acceleration
             )
 
-            rho0 = sim.initial_density_matrix(State.SINGLET, H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
             result = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 
@@ -1517,7 +1515,7 @@ class MPDOSimulation(BaseMPSSimulation):
                 backend="jax"  # For GPU acceleration
             )
 
-            rho0 = sim.initial_density_matrix(State.SINGLET, H)
+            rho0 = sim.initial_density_matrix(State.SINGLET)
             result = sim.time_evolution(init_rho=rho0, time=time, H=H)
     """
 

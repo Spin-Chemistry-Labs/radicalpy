@@ -181,7 +181,7 @@ def anisotropy_loop(
     for (i, th), (j, ph) in tqdm(list(iters)):
         H_zee = sim.zeeman_hamiltonian(B0, theta=th, phi=ph)
         H = H_base + sim.convert(H_zee)
-        init_rho = sim.initial_density_matrix(init_state, H)
+        init_rho = sim.initial_density_matrix(init_state)
         rho = sim.time_evolution(init_rho, time, H)
         product_probabilities[i, j] = sim.product_probability(obs_state, rho)
     return product_probabilities
@@ -952,7 +952,7 @@ def magnetic_field_loop(
     H_zee = sim.convert(sim.zeeman_hamiltonian(1.0, B_axis, theta, phi))
     shape = sim._get_rho_shape(H_zee.shape[0])
     rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
-    init_rho = sim.initial_density_matrix(init_state, H_base)
+    init_rho = sim.initial_density_matrix(init_state)
     for i, B0 in enumerate(tqdm(B)):
         H = H_base + B0 * H_zee
         H_sparse = sp.sparse.csc_matrix(H)
@@ -1048,7 +1048,7 @@ def magnetic_field_loop_semiclassical(
     HHs = sim.semiclassical_HHs(num_samples)
     shape = sim._get_rho_shape(H_zee.shape[0] ** 2)
     average_rhos = np.zeros([len(B), len(time), *shape], dtype=complex)
-    init_rho = sim.initial_density_matrix(init_state, H_base)
+    init_rho = sim.initial_density_matrix(init_state)
 
     for i, B0 in enumerate(tqdm(B)):
         loop_rhos = np.zeros([len(HHs), len(time), *shape], dtype=complex)

@@ -15,7 +15,7 @@ def main():
     # plt.spy(H)
     # plt.show()
     time = np.arange(0, 3e-6, 5e-9)
-    rho0 = sim.initial_density_matrix(State.SINGLET, H)
+    rho0 = sim.initial_density_matrix(State.SINGLET)
     rhos = sim.time_evolution(rho0, time, H)
 
     # k = 3e6

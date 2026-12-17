@@ -1307,7 +1307,7 @@ class HilbertSimulation:
             >>> time = np.arange(0, 2e-6, 5e-9)
             >>> time.shape
             (400,)
-            >>> rho0 = sim.initial_density_matrix(State.SINGLET, H)
+            >>> rho0 = sim.initial_density_matrix(State.SINGLET)
             >>> rhos = sim.time_evolution(rho0, time, H)
             >>> rhos.shape
             (400, 12, 12)
@@ -1401,7 +1401,7 @@ class HilbertSimulation:
         """
         return Q
 
-    def initial_density_matrix(self, state: State, H: np.ndarray) -> np.ndarray:
+    def initial_density_matrix(self, state: State) -> np.ndarray:
         """Construct the initial density matrix for time evolution.
 
         Builds a properly normalised density operator in Hilbert space
@@ -1415,8 +1415,6 @@ class HilbertSimulation:
 
             state (State): Target spin state (e.g., `SINGLET`, `TRIPLET`)
                 or a custom matrix.  `EQUILIBRIUM` is not supported.
-
-            H (np.ndarray): Spin Hamiltonian in Hilbert space.
 
         Returns:
             np.ndarray: Normalised density matrix in Hilbert space.
@@ -1588,14 +1586,12 @@ class LiouvilleSimulation(HilbertSimulation):
         Q = self.liouville_projection_operator(state)
         return Q.T
 
-    def initial_density_matrix(self, state: State, H: np.ndarray) -> np.ndarray:
+    def initial_density_matrix(self, state: State) -> np.ndarray:
         """Create an initial density matrix for time evolution of the spin
         Hamiltonian density matrix.
 
         Arguments:
             state (State): a string = spin state projection operator
-            spins: an integer = sum of the number of electrons and nuclei
-            H: a matrix = spin Hamiltonian in Hilbert space
 
         Returns:
             A matrix in Liouville space
@@ -1921,7 +1917,7 @@ class SparseCholeskyHilbertSimulation(HilbertSimulation):
             >>> time = np.arange(0, 2e-6, 5e-9)
             >>> time.shape
             (400,)
-            >>> rho0 = sim.initial_density_matrix(State.SINGLET, H)
+            >>> rho0 = sim.initial_density_matrix(State.SINGLET)
             >>> rhos = sim.time_evolution(rho0, time, H)
             >>> len(rhos)
             400
